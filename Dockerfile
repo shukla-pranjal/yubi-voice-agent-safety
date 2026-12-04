@@ -1,9 +1,9 @@
-FROM python:3.12.3-slim-bookworm
+FROM python:3.12.3-slim-bookworm@sha256:afc139a0a640942491ec481ad8dda10f2c5b753f5c969393b12480155fe15a63
 
 WORKDIR /app
+COPY requirements.txt ./requirements.txt
 RUN python -m pip install --no-cache-dir --upgrade pip==25.3 \
-    && python -m pip install --no-cache-dir \
-       pytest==9.2.0 pluggy==1.7.0 iniconfig==2.3.1 packaging==26.4 pygments==2.21.0
+    && python -m pip install --no-cache-dir -r requirements.txt
 
 COPY src/ ./src/
 COPY tests/ ./tests/

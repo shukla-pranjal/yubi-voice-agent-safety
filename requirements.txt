@@ -1,0 +1,6 @@
+# Pinned test runner and all pytest runtime dependencies.
+pytest==9.2.0
+pluggy==1.7.0
+iniconfig==2.3.1
+packaging==26.4
+pygments==2.21.0
