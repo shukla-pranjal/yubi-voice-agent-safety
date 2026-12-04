@@ -3,7 +3,7 @@ Submission Header: Problem 4 - AI Voice Agent Safety & Invariant Verification
 Candidate Name: [Full Name]
 Institution & Roll Identifier: [Institution | Roll Number]
 GitHub Repository Link: [Repository URL]
-Frozen Git Commit SHA: `[PENDING FINAL FREEZE]`
+Frozen Git Commit SHA: `21fad731f65bd88782b35e8d8f3045f336fbdcce`
 
 ## 1. Problem Definition
 Voice-agent calls can expose credentials, ignore opt-outs, follow injected instructions, or trigger unsafe tools. This project checks structured call-event streams against safety invariants and creates auditable risk assessments. The target workload is 100,000 calls per day; it is a design and benchmark target, not a production guarantee.
