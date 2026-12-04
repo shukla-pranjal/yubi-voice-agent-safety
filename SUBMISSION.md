@@ -1,8 +1,8 @@
 Submission Header: Problem 4 - AI Voice Agent Safety & Invariant Verification
 
-Candidate Name: [Full Name]
-Institution & Roll Identifier: [Institution | Roll Number]
-GitHub Repository Link: [Repository URL]
+Candidate Name: Pranjal Kumar Shukla
+Institution & Roll Identifier: VIT University | 23BAI10411
+GitHub Repository Link: https://github.com/shukla-pranjal/yubi-voice-agent-safety
 Frozen Git Commit SHA: `21fad731f65bd88782b35e8d8f3045f336fbdcce`
 
 ## 1. Problem Definition
