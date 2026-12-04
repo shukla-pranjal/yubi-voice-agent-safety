@@ -15,6 +15,7 @@ class Violation:
     evidence: str
     reason: str
     tool_name: str | None = None
+    timestamp_ms: int | None = None
 
     @property
     def code(self) -> str:
