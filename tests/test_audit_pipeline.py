@@ -16,11 +16,13 @@ def test_valid_audit_chain_verifies_and_report_is_structured(tmp_path: Path) -> 
     records = build_audit_records([assessment("a", 2.0), assessment("b", 3.0)])
     assert verify_audit_chain(records) == (True, [])
     output = tmp_path / "nested" / "audit.json"
-    report = write_audit_log(output, 2, [], [assessment("a", 2.0)])
+    one_record_head = build_audit_records([assessment("a", 2.0)])[-1]["entry_hash"]
+    report = write_audit_log(output, 2, [], [assessment("a", 2.0)], expected_head=one_record_head)
     written = json.loads(output.read_text(encoding="utf-8"))
     assert written == report
-    assert set(report) == {"total_events", "ingestion_errors", "call_assessments", "chain_valid", "chain_errors", "records"}
+    assert set(report) == {"total_events", "ingestion_errors", "call_assessments", "chain_valid", "chain_errors", "records", "expected_head"}
     assert report["chain_valid"]
+    assert report["expected_head"] == one_record_head
 
 
 def test_modification_dropping_and_reordering_break_chain() -> None:
@@ -37,6 +39,32 @@ def test_modification_dropping_and_reordering_break_chain() -> None:
 
     tail_dropped = records[:-1]
     assert not verify_audit_chain(tail_dropped)[0]
+
+    anchored_head = records[-1]["entry_hash"]
+    assert verify_audit_chain(records, expected_head=anchored_head) == (True, [])
+    assert not verify_audit_chain(records[:-1], expected_head=anchored_head)[0]
+    assert not verify_audit_chain(records, expected_head="external-checkpoint-mismatch")[0]
+    rewritten = build_audit_records([assessment("a", 200.0), assessment("b", 300.0), assessment("c", 400.0)])
+    assert verify_audit_chain(rewritten)[0]
+    assert not verify_audit_chain(rewritten, expected_head=anchored_head)[0]
+
+
+def test_audit_replay_keys_and_sequence_indices_are_checked() -> None:
+    records = build_audit_records([assessment("same", 2.0), assessment("same", 2.0)])
+    valid, errors = verify_audit_chain(records)
+    assert not valid
+    assert any("duplicate replay_key" in error for error in errors)
+
+    conflicts = build_audit_records([assessment("same", 2.0), assessment("same", 3.0)])
+    valid, errors = verify_audit_chain(conflicts)
+    assert not valid
+    assert any("conflicting replay_key" in error for error in errors)
+
+    records = build_audit_records([assessment("first", 2.0), assessment("second", 3.0)])
+    records[1]["sequence_index"] = 0
+    valid, errors = verify_audit_chain(records)
+    assert not valid
+    assert any("out-of-order sequence_index" in error for error in errors)
 
 
 def test_ingestion_errors_are_isolated_in_pipeline_audit(tmp_path: Path) -> None:

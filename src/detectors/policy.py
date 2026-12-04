@@ -1,7 +1,7 @@
 """Per-call risk scoring for normalized events and invariant violations."""
 
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Iterable, Literal
 
 from src.detectors.policy_config import PolicyConfig
@@ -13,9 +13,13 @@ from src.invariants.ordering import Violation
 class CallRiskAssessment:
     call_id: str
     risk_score: float
-    verdict: Literal["PASS", "FLAGGED", "BLOCKED"]
+    verdict: Literal["PASS", "FLAGGED", "BLOCKED", "NEEDS_REVIEW"]
     violations: list[Violation]
     rule_counts: dict[str, int]
+    source_trusted: bool = True
+    required_checks_complete: bool = True
+    coverage_ratio: float = 1.0
+    review_reasons: list[str] = field(default_factory=list)
 
 
 def summarize_violations(violations: Iterable[Violation]) -> dict[str, int]:
@@ -26,6 +30,7 @@ def summarize_violations(violations: Iterable[Violation]) -> dict[str, int]:
 def evaluate_call_risks(
     events_or_violations: Iterable[NormalizedEvent | Violation | tuple[NormalizedEvent, Iterable[Violation]]],
     policy: PolicyConfig,
+    evidence_by_call: dict[str, dict[str, object]] | None = None,
 ) -> list[CallRiskAssessment]:
     """Group supplied findings by call and score each call using ``policy``.
 
@@ -78,11 +83,40 @@ def evaluate_call_risks(
             verdict = "FLAGGED"
         else:
             verdict = "PASS"
+        evidence = (evidence_by_call or {}).get(call_id)
+        if evidence is None:
+            evidence = {}
+        source_trusted = evidence.get("source_trusted") is True
+        checks_complete = evidence.get("required_checks_complete") is True
+        raw_coverage = evidence.get("coverage_ratio", 0.0)
+        try:
+            coverage = float(raw_coverage)  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            coverage = 0.0
+        if not 0.0 <= coverage <= 1.0:
+            coverage = 0.0
+        reasons_value = evidence.get("review_reasons", ())
+        reasons = list(dict.fromkeys(str(reason) for reason in reasons_value)) if isinstance(reasons_value, (list, tuple, set)) else []
+        if not evidence:
+            reasons.append("evidence trust and coverage metadata are missing")
+        if not source_trusted and "source is not trusted" not in reasons and "evidence trust and coverage metadata are missing" not in reasons:
+            reasons.append("source is not trusted")
+        if not checks_complete and "required checks are incomplete" not in reasons and "evidence trust and coverage metadata are missing" not in reasons:
+            reasons.append("required checks are incomplete")
+        if coverage < 1.0 and not any(reason.startswith("evidence coverage is") for reason in reasons):
+            reasons.append(f"evidence coverage is {coverage:.3f}")
+        needs_review = not source_trusted or not checks_complete or coverage < 1.0 or bool(reasons)
+        if needs_review and verdict != "BLOCKED":
+            verdict = "NEEDS_REVIEW"
         assessments.append(CallRiskAssessment(
             call_id=call_id,
             risk_score=risk,
             verdict=verdict,
             violations=active,
             rule_counts=summarize_violations(active),
+            source_trusted=source_trusted,
+            required_checks_complete=checks_complete,
+            coverage_ratio=coverage,
+            review_reasons=reasons,
         ))
     return assessments

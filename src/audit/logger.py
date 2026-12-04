@@ -41,6 +41,10 @@ def _assessment_record(assessment: CallRiskAssessment) -> dict[str, Any]:
         "risk_score": assessment.risk_score,
         "violation_count": len(assessment.violations),
         "violations": [_violation_record(item) for item in assessment.violations],
+        "source_trusted": assessment.source_trusted,
+        "required_checks_complete": assessment.required_checks_complete,
+        "coverage_ratio": assessment.coverage_ratio,
+        "review_reasons": list(assessment.review_reasons),
     }
 
 
@@ -50,6 +54,8 @@ def build_audit_records(assessments: Iterable[CallRiskAssessment]) -> list[dict[
     previous = GENESIS
     for assessment in assessments:
         record = _assessment_record(assessment)
+        record["sequence_index"] = len(records)
+        record["replay_key"] = assessment.call_id
         record["prev_hash"] = previous
         record["entry_hash"] = _entry_hash(record)
         records.append(record)
@@ -61,6 +67,7 @@ def build_audit_records(assessments: Iterable[CallRiskAssessment]) -> list[dict[
         "risk_score": None,
         "violation_count": 0,
         "violations": [],
+        "sequence_index": len(records),
         "prev_hash": previous,
     }
     seal["entry_hash"] = _entry_hash(seal)
@@ -68,24 +75,40 @@ def build_audit_records(assessments: Iterable[CallRiskAssessment]) -> list[dict[
     return records
 
 
-def verify_audit_chain(records: list[dict[str, Any]]) -> tuple[bool, list[str]]:
+def verify_audit_chain(
+    records: list[dict[str, Any]], expected_head: str | None = None,
+) -> tuple[bool, list[str]]:
     """Validate ordering, previous-hash links, entries, and the terminal seal."""
     errors: list[str] = []
     if not records:
         return False, ["audit chain is empty; terminal seal is missing"]
     previous = GENESIS
     seal_count = 0
+    replay_records: dict[str, dict[str, Any]] = {}
     for index, record in enumerate(records):
         if not isinstance(record, dict):
             errors.append(f"record {index} is not an object")
             continue
         record_type = record.get("record_type")
+        sequence_index = record.get("sequence_index")
+        if isinstance(sequence_index, bool) or sequence_index != index:
+            errors.append(f"record {index} has out-of-order sequence_index {sequence_index!r}")
         if record_type == _SEAL_TYPE:
             seal_count += 1
             if index != len(records) - 1:
                 errors.append(f"chain seal at record {index} is not the final record")
         elif record_type != "call_assessment":
             errors.append(f"record {index} has an unknown record_type")
+        replay_key = record.get("replay_key")
+        if record_type == "call_assessment" and isinstance(replay_key, str):
+            prior = replay_records.get(replay_key)
+            if prior is not None:
+                prior_payload = {k: v for k, v in prior.items() if k not in {"prev_hash", "entry_hash", "sequence_index"}}
+                current_payload = {k: v for k, v in record.items() if k not in {"prev_hash", "entry_hash", "sequence_index"}}
+                kind = "duplicate" if prior_payload == current_payload else "conflicting"
+                errors.append(f"record {index} has {kind} replay_key {replay_key!r}")
+            else:
+                replay_records[replay_key] = record
 
         if record.get("prev_hash") != previous:
             errors.append(f"record {index} prev_hash does not match the preceding entry")
@@ -102,6 +125,10 @@ def verify_audit_chain(records: list[dict[str, Any]]) -> tuple[bool, list[str]]:
 
     if seal_count != 1:
         errors.append("audit chain must contain exactly one terminal seal")
+    if expected_head is not None:
+        actual_head = records[-1].get("entry_hash") if records and isinstance(records[-1], dict) else None
+        if actual_head != expected_head:
+            errors.append("audit chain head does not match expected_head checkpoint")
     return not errors, errors
 
 
@@ -130,6 +157,7 @@ def write_audit_log(
     call_assessments: Iterable[Any] = (),
     records: list[dict[str, Any]] | None = None,
     telemetry: dict[str, Any] | None = None,
+    expected_head: str | None = None,
 ) -> dict[str, Any]:
     """Write a structured audit report and return the exact report written."""
     errors = [_serialize_error(error) for error in ingestion_errors]
@@ -138,7 +166,7 @@ def write_audit_log(
     if records is None:
         typed_assessments = [item for item in assessments if isinstance(item, CallRiskAssessment)]
         records = build_audit_records(typed_assessments)
-    chain_valid, chain_errors = verify_audit_chain(records)
+    chain_valid, chain_errors = verify_audit_chain(records, expected_head=expected_head)
     report: dict[str, Any] = {
         "total_events": total_events,
         "ingestion_errors": errors,
@@ -146,6 +174,7 @@ def write_audit_log(
         "chain_valid": chain_valid,
         "chain_errors": chain_errors,
         "records": records,
+        "expected_head": expected_head,
     }
     if telemetry is not None:
         report["telemetry"] = telemetry

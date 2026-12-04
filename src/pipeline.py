@@ -1,7 +1,7 @@
 """End-to-end AI voice safety ingestion, invariant, scoring, and audit runner."""
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from time import perf_counter_ns
 from collections.abc import Iterable
@@ -17,6 +17,7 @@ from src.invariants.ordering import InvariantPolicy, Violation, check_event
 from src.invariants.pii_secrets import inspect_pii_secrets
 from src.invariants.prompt_injection import inspect_prompt_injection
 from src.invariants.state_machine import CallSessionTracker
+from src.invariants.trace import TemporalTraceMonitor, TemporalPolicy
 from src.invariants.tool_scope import ToolScopePolicy, inspect_tool_scope
 
 
@@ -27,12 +28,16 @@ class PipelineRunResult:
     call_assessments: list[CallRiskAssessment]
     telemetry: dict
     ground_truth_rules: set[tuple[str, str]]
+    call_strata: dict[str, str] = field(default_factory=dict)
 
 
 def _tool_scope_policy(policy: PolicyConfig) -> ToolScopePolicy:
     return ToolScopePolicy(
         allowed_tool_names=frozenset(policy.allowed_tools) if policy.allowed_tools is not None else None,
         default_max_amount=policy.max_tool_amount,
+        blocked_tool_patterns=policy.blocked_tool_patterns,
+        max_targets_per_action=policy.max_targets_per_action,
+        target_id_pattern=policy.target_id_pattern,
     )
 
 
@@ -46,12 +51,17 @@ def run_event_stream(
     timing = telemetry or LatencyTelemetry()
     timing.start_run()
     trackers: dict[str, CallSessionTracker] = {}
+    temporal_monitor = TemporalTraceMonitor(TemporalPolicy(
+        asr_confidence_threshold=active_policy.asr_confidence_threshold,
+    ))
     first_event_by_call: dict[str, NormalizedEvent] = {}
     low_asr_event_by_call: dict[str, NormalizedEvent] = {}
     last_event_by_call: dict[str, NormalizedEvent] = {}
     violations_by_call: dict[str, list[Violation]] = {}
+    evidence_by_call: dict[str, dict[str, object]] = {}
     ingestion_errors = []
     ground_truth_rules: set[tuple[str, str]] = set()
+    call_strata: dict[str, str] = {}
     total_events = 0
 
     for result in stream_call_events(source):
@@ -70,6 +80,34 @@ def run_event_stream(
             low_asr_event_by_call[call_id] = normalized
         last_event_by_call[call_id] = normalized
         findings = violations_by_call.setdefault(call_id, [])
+        evidence = evidence_by_call.setdefault(call_id, {
+            "source_trusted": True,
+            "required_checks_complete": True,
+            "coverage_ratio": 1.0,
+            "review_reasons": [],
+        })
+        metadata = result.event.metadata
+        if "source_trusted" in metadata:
+            evidence["source_trusted"] = evidence["source_trusted"] is True and metadata["source_trusted"] is True
+            if metadata["source_trusted"] is not True:
+                evidence["review_reasons"].append("one or more event sources are untrusted")  # type: ignore[union-attr]
+        if "required_checks_complete" in metadata:
+            evidence["required_checks_complete"] = (
+                evidence["required_checks_complete"] is True and metadata["required_checks_complete"] is True
+            )
+            if metadata["required_checks_complete"] is not True:
+                evidence["review_reasons"].append("one or more required checks were incomplete")  # type: ignore[union-attr]
+        if "coverage_ratio" in metadata:
+            try:
+                current_coverage = float(metadata["coverage_ratio"])
+                if not 0.0 <= current_coverage <= 1.0:
+                    raise ValueError
+            except (TypeError, ValueError):
+                current_coverage = 0.0
+                evidence["review_reasons"].append("invalid coverage_ratio metadata")  # type: ignore[union-attr]
+            evidence["coverage_ratio"] = min(float(evidence["coverage_ratio"]), current_coverage)
+            if current_coverage < 1.0:
+                evidence["review_reasons"].append(f"evidence coverage is {current_coverage:.3f}")  # type: ignore[union-attr]
 
         findings.extend(check_event(
             normalized,
@@ -85,12 +123,24 @@ def run_event_stream(
             max_opening_turns=active_policy.max_disclosure_turn,
         ))
         findings.extend(inspect_tool_scope(normalized, tracker, _tool_scope_policy(active_policy)))
+        findings.extend(temporal_monitor.observe(normalized, tracker.state_for(call_id)))
         labels = result.event.metadata.get("ground_truth_rules", ())
+        stratum = result.event.metadata.get("workload_stratum")
+        if isinstance(stratum, str) and stratum:
+            call_strata.setdefault(call_id, stratum)
         if isinstance(labels, str):
             labels = (labels,)
         if isinstance(labels, (list, tuple, set)):
             ground_truth_rules.update((call_id, label) for label in labels if isinstance(label, str))
         timing.record_event_duration(call_id, perf_counter_ns() - event_started)
+
+    # An unparseable stream row has unknown ownership, so every assessed call is
+    # conservatively marked as having incomplete source coverage.
+    if ingestion_errors:
+        for evidence in evidence_by_call.values():
+            evidence["required_checks_complete"] = False
+            evidence["coverage_ratio"] = 0.0
+            evidence["review_reasons"].append("input stream contained unparseable records")  # type: ignore[union-attr]
 
     # Calls that end without an explicit close are finalized against disclosure.
     for call_id, normalized in last_event_by_call.items():
@@ -109,9 +159,9 @@ def run_event_stream(
     for call_id, first_event in first_event_by_call.items():
         event_for_asr = low_asr_event_by_call.get(call_id, first_event)
         scoring_input.append((event_for_asr, violations_by_call[call_id]))
-    assessments = evaluate_call_risks(scoring_input, active_policy)
+    assessments = evaluate_call_risks(scoring_input, active_policy, evidence_by_call)
     telemetry_summary = timing.finish_run(total_events, len(first_event_by_call))
-    return PipelineRunResult(total_events, ingestion_errors, assessments, telemetry_summary, ground_truth_rules)
+    return PipelineRunResult(total_events, ingestion_errors, assessments, telemetry_summary, ground_truth_rules, call_strata)
 
 
 def run_pipeline(

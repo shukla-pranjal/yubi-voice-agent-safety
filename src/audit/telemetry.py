@@ -5,6 +5,21 @@ import math
 from time import perf_counter_ns
 from typing import Any
 
+DAILY_CALL_TARGET = 100_000
+
+
+def wilson_interval(successes: int, trials: int, z: float = 1.959963984540054) -> tuple[float, float]:
+    """Wilson score confidence interval for a binomial rate (95% by default)."""
+    if trials < 0 or successes < 0 or successes > trials:
+        raise ValueError("successes and trials must satisfy 0 <= successes <= trials")
+    if trials == 0:
+        return (0.0, 1.0)
+    rate = successes / trials
+    denom = 1.0 + z * z / trials
+    centre = (rate + z * z / (2 * trials)) / denom
+    half = z * math.sqrt(rate * (1 - rate) / trials + z * z / (4 * trials * trials)) / denom
+    return (max(0.0, centre - half), min(1.0, centre + half))
+
 
 def percentile(values: list[int] | tuple[int, ...], quantile: float) -> float:
     """Return an exact linearly interpolated percentile of nanosecond samples."""
@@ -24,12 +39,23 @@ def percentile(values: list[int] | tuple[int, ...], quantile: float) -> float:
 
 def _latency_stats(samples_ns: list[int]) -> dict[str, float]:
     if not samples_ns:
-        return {"p50_ms": 0.0, "p95_ms": 0.0, "p99_ms": 0.0, "mean_ms": 0.0, "min_ms": 0.0, "max_ms": 0.0}
+        return {
+            "p50_ns": 0.0, "p95_ns": 0.0, "p99_ns": 0.0, "tail_ratio_p95_p50": 0.0,
+            "p50_ms": 0.0, "p95_ms": 0.0, "p99_ms": 0.0,
+            "mean_ms": 0.0, "min_ms": 0.0, "max_ms": 0.0,
+        }
+    p50_ns = percentile(samples_ns, 0.50)
+    p95_ns = percentile(samples_ns, 0.95)
+    p99_ns = percentile(samples_ns, 0.99)
     scale = 1_000_000
     return {
-        "p50_ms": percentile(samples_ns, 0.50) / scale,
-        "p95_ms": percentile(samples_ns, 0.95) / scale,
-        "p99_ms": percentile(samples_ns, 0.99) / scale,
+        "p50_ns": p50_ns,
+        "p95_ns": p95_ns,
+        "p99_ns": p99_ns,
+        "tail_ratio_p95_p50": p95_ns / p50_ns if p50_ns else 0.0,
+        "p50_ms": p50_ns / scale,
+        "p95_ms": p95_ns / scale,
+        "p99_ms": p99_ns / scale,
         "mean_ms": sum(samples_ns) / len(samples_ns) / scale,
         "min_ms": min(samples_ns) / scale,
         "max_ms": max(samples_ns) / scale,
@@ -98,6 +124,9 @@ class LatencyTelemetry:
             "events_per_sec": events_per_sec,
             "calls_per_sec": calls_per_sec,
             "projected_daily_call_capacity": calls_per_sec * 86_400,
+            "daily_call_target": DAILY_CALL_TARGET,
+            "daily_capacity_target_ratio": calls_per_sec * 86_400 / DAILY_CALL_TARGET,
+            "daily_capacity_meets_target": calls_per_sec * 86_400 >= DAILY_CALL_TARGET,
             "burst_windows": list(self.burst_windows),
             "burst_events_per_sec_min": min(burst_rates, default=0.0),
             "burst_events_per_sec_max": max(burst_rates, default=0.0),

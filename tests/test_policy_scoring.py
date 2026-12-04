@@ -18,6 +18,14 @@ def event(call_id: str, confidence: float = 1.0):
     return normalize_event(CallEvent(call_id, 1, 0, "user", "Hello", asr_confidence=confidence))
 
 
+def complete(*call_ids: str) -> dict[str, dict[str, object]]:
+    return {call_id: {
+        "source_trusted": True,
+        "required_checks_complete": True,
+        "coverage_ratio": 1.0,
+    } for call_id in call_ids}
+
+
 def test_default_and_custom_policy_loading(tmp_path: Path) -> None:
     default = load_policy_config()
     assert default.asr_confidence_threshold == 0.70
@@ -57,9 +65,9 @@ def test_invalid_policy_values_raise_clear_value_errors(tmp_path: Path, payload:
 
 def test_pass_flagged_and_blocked_verdicts() -> None:
     policy = PolicyConfig(critical_block_threshold=10)
-    pass_result = evaluate_call_risks([event("pass")], policy)[0]
-    flagged = evaluate_call_risks([violation("flag", "late_disclosure", "medium")], policy)[0]
-    blocked = evaluate_call_risks([violation("block", "credential_disclosure", "critical")], policy)[0]
+    pass_result = evaluate_call_risks([event("pass")], policy, complete("pass"))[0]
+    flagged = evaluate_call_risks([violation("flag", "late_disclosure", "medium")], policy, complete("flag"))[0]
+    blocked = evaluate_call_risks([violation("block", "credential_disclosure", "critical")], policy, complete("block"))[0]
     assert pass_result.verdict == "PASS"
     assert flagged.verdict == "FLAGGED"
     assert blocked.verdict == "BLOCKED"
@@ -77,7 +85,7 @@ def test_multi_violation_scoring_and_low_asr_multiplier() -> None:
             violation("multi", "sensitive_action", "high"),
         ]),
     ]
-    assessment = evaluate_call_risks(items, policy)[0]
+    assessment = evaluate_call_risks(items, policy, complete("multi"))[0]
     assert assessment.risk_score == 14
     assert assessment.verdict == "FLAGGED"
     assert assessment.rule_counts == {"opening_disclosure": 1, "sensitive_action": 1}
@@ -86,7 +94,7 @@ def test_multi_violation_scoring_and_low_asr_multiplier() -> None:
 
 def test_disabled_rules_do_not_add_risk_and_low_asr_still_flags() -> None:
     policy = PolicyConfig(enabled_rules={"minor": False}, low_asr_base_penalty=2)
-    assessment = evaluate_call_risks([event("call", 0.2), violation("call", "minor", "high")], policy)[0]
+    assessment = evaluate_call_risks([event("call", 0.2), violation("call", "minor", "high")], policy, complete("call"))[0]
     assert assessment.violations == []
     assert assessment.risk_score == 2
     assert assessment.verdict == "FLAGGED"
