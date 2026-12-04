@@ -3,7 +3,7 @@ Submission Header: Problem 4 - AI Voice Agent Safety & Invariant Verification
 Candidate Name: Pranjal Kumar Shukla
 Institution & Roll Identifier: VIT University | 23BAI10411
 GitHub Repository Link: https://github.com/shukla-pranjal/yubi-voice-agent-safety
-Frozen Git Commit SHA: `d49c91563d8f6e79dc478e18b8745bbfd5ba82fe` (implementation snapshot; metadata committed separately)
+Frozen Git Commit SHA: `4a67604421cece1b5707bdbb05a2be05bde027bc` (implementation snapshot; metadata committed separately)
 
 ## 1. Problem Definition
 Voice-agent calls can expose credentials, ignore opt-outs, follow injected instructions, or trigger unsafe tools. This project checks structured call-event streams against safety invariants and creates auditable risk assessments. The target workload is 100,000 calls per day; it is a design and benchmark target, not a production guarantee.
