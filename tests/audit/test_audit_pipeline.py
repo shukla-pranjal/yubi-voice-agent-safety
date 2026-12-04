@@ -91,3 +91,11 @@ def test_end_to_end_pipeline_runs_on_sample_data(tmp_path: Path) -> None:
     assert report["total_events"] == 2
     assert report["chain_valid"]
     assert len(report["call_assessments"]) == 2
+    violation_records = [
+        violation
+        for record in report["records"]
+        if record["record_type"] == "call_assessment"
+        for violation in record["violations"]
+    ]
+    assert violation_records
+    assert all(violation["timestamp_ms"] == 0 for violation in violation_records)
