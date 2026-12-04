@@ -29,6 +29,7 @@ def _violation_record(violation: Violation) -> dict[str, Any]:
         "evidence": violation.evidence,
         "reason": violation.reason,
         "seq_id": violation.seq_id,
+        **({"timestamp_ms": violation.timestamp_ms} if violation.timestamp_ms is not None else {}),
         **({"tool_name": violation.tool_name} if violation.tool_name is not None else {}),
     }
 
