@@ -1,26 +1,39 @@
 # AI Voice Agent Safety & Invariant Verification
 
-Verifies voice-agent event streams for transcript risks, unsafe tool actions, call-state violations, and prompt-injection drift. The JSONL loader streams one record at a time; per-call state is isolated, findings receive configurable risk scores, and the final report contains a SHA-256 chained audit ledger.
+A Python 3.11+ verifier for structured voice-call event streams. It checks transcript and tool-call safety rules, tracks per-call temporal state, scores findings under configurable policy, and writes a tamper-evident audit report. It evaluates transcript events, not raw audio.
 
 ## Architecture
 
-- `src/ingest/` defines immutable event records, fault-tolerant JSONL ingestion, and transcript normalization.
-- `src/invariants/` checks call ordering, disclosure and opt-out, PII/secrets, prompt injection, tool scope, and per-call state.
-- `src/detectors/` loads validated JSON/TOML policy and scores call risk.
-- `src/audit/` writes verifiable audit chains and latency telemetry.
-- `src/pipeline.py` wires ingestion through audit output; `src/benchmark.py` generates seeded adversarial workloads.
-- `tests/` covers unit, fault-tolerance, adversarial, pipeline, audit, policy, and benchmark behavior.
+- `src/ingest/` streams JSONL records, isolates malformed rows, and provides normalized transcript views without changing source events.
+- `src/invariants/` checks ordering, disclosure, opt-out, PII/secrets, prompt injection, tool scope, and temporal trace conditions.
+- `src/detectors/` validates JSON/TOML policy and scores violations. Assessments without explicit trust/coverage evidence produce `NEEDS_REVIEW`; the pipeline records coverage for its configured checks.
+- `src/audit/` reports latency and writes SHA-256 chained call assessments; verification can compare the chain head with an external checkpoint.
+- `src/pipeline.py` connects ingestion, checks, scoring, telemetry, and audit output. `src/benchmark.py` generates seeded synthetic multi-turn workloads.
+- `tests/` covers unit, edge, adversarial, metamorphic, audit, pipeline, and benchmark behavior.
 
-## One-command run
+## Run tests and sample verification
 
-With Docker installed, build the pinned container, run all tests, and verify the sample stream with one command:
+With Docker installed, the one-command path builds the pinned image, runs all tests, and verifies `data/sample_calls.jsonl`:
 
 ```sh
 make run
 ```
 
-The container writes `audit_report.json` internally and prints event, ingestion-error, throughput, and chain status. The default evaluation input is `data/sample_calls.jsonl`.
+Local equivalent (Python 3.11+ and the pinned test extra installed):
 
-For direct local execution after installing the pinned test extra, run `python -m pytest` and `python -m src.pipeline --input data/sample_calls.jsonl --audit-out audit_report.json`. The pipeline accepts `--policy path.json` or `path.toml`; the benchmark runs with `python -m src.benchmark --calls 100000 --seed 7`.
+```sh
+PYTHONPATH=. python3 -m pytest -q
+PYTHONPATH=. python3 -m src.pipeline --input data/sample_calls.jsonl --audit-out audit_report.json
+```
 
-Python 3.11+ is required. Runtime code uses only the standard library; the test dependencies and container base image are pinned.
+Install the pinned test runner with `python3 -m pip install -r requirements.txt`. The runtime has no third-party dependencies. The pipeline also accepts `--policy policy.json` or `policy.toml`.
+
+## Benchmark
+
+Run the deterministic 100,000-call synthetic workload with:
+
+```sh
+PYTHONPATH=. python3 -m src.benchmark --calls 100000 --seed 7
+```
+
+A local Python 3.12.3 run of the 100,000-call workload completed in 125.22 seconds wall time with JSON output redirected. It processes about 300,000 generated events and reports latency percentiles, burst throughput, projected capacity, per-rule confidence intervals, and workload slices. Its scenario labels are synthetic; the measured time and detection scores do not establish production accuracy, audio performance, or a production service-level guarantee. Results depend on hardware and runtime environment.

@@ -3,28 +3,28 @@ Submission Header: Problem 4 - AI Voice Agent Safety & Invariant Verification
 Candidate Name: [Full Name]
 Institution & Roll Identifier: [Institution | Roll Number]
 GitHub Repository Link: [Repository URL]
-Frozen Git Commit SHA: `404d13c479b147e12112240b7311c27f8937104c`
+Frozen Git Commit SHA: `[PENDING FINAL FREEZE]`
 
 ## 1. Problem Definition
-Voice-agent calls can expose credentials, mishandle opt-outs, follow injected instructions, or invoke unsafe tools. This project validates event streams at a target scale of 100,000 daily calls while preserving an auditable record of each call's risk assessment.
+Voice-agent calls can expose credentials, ignore opt-outs, follow injected instructions, or trigger unsafe tools. This project checks structured call-event streams against safety invariants and creates auditable risk assessments. The target workload is 100,000 calls per day; it is a design and benchmark target, not a production guarantee.
 
 ## 2. Solution Approach with usecase
-Operators stream JSONL events through validation and normalization. Per-call state tracks sequence order, disclosure, verification, opt-out, tool identities, and injection signals. Deterministic detectors emit structured violations; policy weights produce PASS, FLAGGED, or BLOCKED assessments for audit review.
+Operators provide JSONL events. The pipeline validates and normalizes each record, evaluates deterministic transcript, state, temporal, and tool rules, then scores findings using configurable policy. A call with incomplete, untrusted, or missing evidence coverage is marked `NEEDS_REVIEW` rather than `PASS`.
 
 ## 3. User Interface Design wherever applicable
-The CLI accepts `--input`, `--audit-out`, and optional `--policy`. `make run` builds the pinned container, runs the full test suite, and verifies the sample data. Reports contain ingestion errors, call assessments, telemetry, and a verifiable hash chain.
+Run `make run` to build the pinned Docker image, execute the test suite, and verify the sample JSONL. The CLI also accepts `--input`, `--audit-out`, and optional `--policy` arguments. The report contains ingestion errors, risk assessments, telemetry, and hash-chain verification status.
 
 ## 4. System Architecture & Technical Approach
-`src/ingest/` parses and normalizes events. `src/invariants/` checks ordering, state transitions, disclosure, opt-out, PII, prompt injection, and tool scope. `src/detectors/` validates JSON/TOML policy and scores risk. `src/audit/` measures latency and writes SHA-256 chained records. The benchmark streams seeded synthetic workloads without storing every transcript.
+`src/ingest/` streams and normalizes events. `src/invariants/` checks ordering, per-call state, disclosure, opt-out, PII, injection, tool scope, and temporal traces. `src/detectors/` loads policy and produces risk verdicts with evidence coverage. `src/audit/` measures latency and writes canonical SHA-256 chained records. The verifier can compare the final chain head to an externally retained checkpoint. `src/benchmark.py` generates seeded synthetic calls.
 
 ## 5. Invariants, Concurrency & Edge Conditions
-State is keyed by arbitrary call ID, so interleaved calls do not share status. Sequence numbers must increase; duplicate tool keys or identical unkeyed calls are flagged. Sensitive actions require verification, terminal states block follow-up actions, and errors on malformed lines do not stop valid events. Tests cover Unicode, ASR obfuscation, injection, opt-out, and tampered audit chains.
+State and sequence tracking are isolated by call ID. Duplicate or out-of-order events and repeated tool executions are reported. Sensitive actions require verification; opt-out and closure persist across later events. Invalid JSON is isolated from valid records, while stream errors lower evidence coverage. Tests include Unicode, ASR obfuscation, prompt injection, replay, partial coverage, and audit tampering.
 
 ## 6. Empirical Benchmarks & Performance Metrics
-A seeded 100,000-call run processed 300,000 events in about 62 seconds in the available Python 3.12 environment: approximately 4,838 events/second and 1,613 calls/second. Event latency was p50 0.139 ms, p95 0.310 ms, and p99 0.430 ms. The planted workload achieved precision, recall, and F1 of 1.0. These are local measurements, not production guarantees.
+A seeded 100,000-call synthetic command processed approximately 300,000 events in 125.22 seconds wall time in the available Python 3.12.3 environment. The harness reports p50/p95/p99 event and call latency, throughput, burst windows, projected capacity, per-rule Wilson intervals, and workload slices. Generated scenarios validate workload execution and detector accounting; they are not independent evidence of real-world accuracy or a production service-level guarantee.
 
 ## 7. Trade-Off Analysis & Scalability Limits
-Streaming ingestion avoids retaining raw input, while telemetry retains latency samples and state/audit summaries scale with call count. Regex-based checks are explainable and deterministic but cannot understand every paraphrase. Policy thresholds and tool allowlists are configurable; production deployment should calibrate them on representative labeled traffic and apply external access controls to audit files.
+Line-wise ingestion avoids retaining raw input, while per-call state, audit assessments, and exact latency samples grow with processed calls. Deterministic rules are explainable but cannot recognize every paraphrase. Policy values need calibration on representative labeled traffic. Audit-chain verification detects record changes and supports a trusted external head; secure checkpoint storage and access controls remain deployment responsibilities.
 
 ## 8. AI Assistance Audit Log (Mandatory)
-AI assistance helped implement and test the pipeline. The audit log records diagnosed issues and fixes, including numeric overflow, cardinal-number parsing, opt-out solicitation coverage, floating-point percentile assertions, and integration edge cases. The final repository test suite passes; the frozen commit SHA is intentionally left as a placeholder until commit creation.
+AI assistance supported implementation, review, and test writing. Verification for this version: 78 tests passed. The frozen Git commit SHA remains a placeholder until the final repository freeze.
