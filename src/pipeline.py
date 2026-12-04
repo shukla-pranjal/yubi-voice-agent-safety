@@ -1,7 +1,7 @@
 """End-to-end AI voice safety ingestion, invariant, scoring, and audit runner."""
 
 import argparse
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from time import perf_counter_ns
 from collections.abc import Iterable
@@ -80,6 +80,7 @@ def run_event_stream(
             low_asr_event_by_call[call_id] = normalized
         last_event_by_call[call_id] = normalized
         findings = violations_by_call.setdefault(call_id, [])
+        event_finding_start = len(findings)
         evidence = evidence_by_call.setdefault(call_id, {
             "source_trusted": True,
             "required_checks_complete": True,
@@ -124,6 +125,13 @@ def run_event_stream(
         ))
         findings.extend(inspect_tool_scope(normalized, tracker, _tool_scope_policy(active_policy)))
         findings.extend(temporal_monitor.observe(normalized, tracker.state_for(call_id)))
+        # Bind every event-local finding to the source timestamp before it is
+        # scored or written into the hash-chained audit record.
+        for finding_index in range(event_finding_start, len(findings)):
+            if findings[finding_index].timestamp_ms is None:
+                findings[finding_index] = replace(
+                    findings[finding_index], timestamp_ms=result.event.timestamp_ms
+                )
         labels = result.event.metadata.get("ground_truth_rules", ())
         stratum = result.event.metadata.get("workload_stratum")
         if isinstance(stratum, str) and stratum:
@@ -153,6 +161,7 @@ def run_event_stream(
                 call_id, event.seq_id, "missing_opening_disclosure", "high",
                 "call ended without an AI or recording disclosure",
                 "required call disclosure did not occur during the observed call",
+                timestamp_ms=event.timestamp_ms,
             ))
 
     scoring_input = []
