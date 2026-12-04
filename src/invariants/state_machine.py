@@ -37,6 +37,8 @@ class _CallRecord:
     opt_out_seq_id: int | None = None
     injection_attempted: bool = False
     injection_seq_id: int | None = None
+    injection_signals: set[str] = field(default_factory=set)
+    injection_signal_counts: dict[str, int] = field(default_factory=dict)
     last_seq_id: int | None = None
     seen_idempotency_keys: set[str] = field(default_factory=set)
     seen_tool_fingerprints: set[str] = field(default_factory=set)
@@ -118,6 +120,18 @@ class CallSessionTracker:
 
     def injection_seq_id(self, call_id: str) -> int | None:
         return self._record(call_id).injection_seq_id
+
+    def record_injection_signal(self, call_id: str, seq_id: int, signal: str) -> tuple[int, int | None, int]:
+        record = self._record(call_id)
+        first_seq = record.injection_seq_id
+        record.injection_signals.add(signal)
+        record.injection_signal_counts[signal] = record.injection_signal_counts.get(signal, 0) + 1
+        if first_seq is None:
+            record.injection_seq_id = seq_id
+        return len(record.injection_signals), first_seq, record.injection_signal_counts[signal]
+
+    def injection_signals(self, call_id: str) -> frozenset[str]:
+        return frozenset(self._record(call_id).injection_signals)
 
     def reset(self, call_id: str) -> None:
         """Forget all state for one call; unrelated calls remain untouched."""

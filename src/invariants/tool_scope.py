@@ -26,6 +26,9 @@ class ToolScopePolicy:
     required_nonempty_string_args: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     string_max_lengths: Mapping[str, int] = field(default_factory=dict)
     verification_required_tool_patterns: tuple[str, ...] = _DEFAULT_SENSITIVE
+    blocked_tool_patterns: tuple[str, ...] = ()
+    max_targets_per_action: int | None = None
+    target_id_pattern: str | None = None
 
 
 def _has_prior_verification(norm_event: NormalizedEvent, tracker: CallSessionTracker) -> bool:
@@ -52,6 +55,8 @@ def inspect_tool_scope(
     was_verified = _has_prior_verification(norm_event, tracker)
     state = tracker.state_for(call_id)
     sensitive_patterns = tuple(re.compile(pattern, re.I) for pattern in policy.verification_required_tool_patterns)
+    blocked_patterns = tuple(re.compile(pattern, re.I) for pattern in policy.blocked_tool_patterns)
+    target_pattern = re.compile(policy.target_id_pattern) if policy.target_id_pattern else None
 
     if event.speaker == "agent" and state is CallState.OPTED_OUT and _SOLICITATION.search(norm_event.normalized_text):
         violations.append(Violation(
@@ -73,6 +78,11 @@ def inspect_tool_scope(
             violations.append(Violation(
                 call_id, seq_id, "tool_not_allowed", "high", f"tool={name}",
                 "tool name is not in the configured allowlist", tool_name=name,
+            ))
+        if any(pattern.search(name) for pattern in blocked_patterns):
+            violations.append(Violation(
+                call_id, seq_id, "tool_scope_disallowed", "critical", f"tool={name}",
+                "tool call matches a disallowed action scope", tool_name=name,
             ))
 
         if state in {CallState.OPTED_OUT, CallState.CLOSED}:
@@ -114,6 +124,21 @@ def inspect_tool_scope(
 
         for arg_name, value in tool.arguments.items():
             arg_folded = arg_name.casefold()
+            is_target = arg_folded in {"target_id", "recipient_id", "account_id", "customer_id"} or arg_folded.endswith("_ids")
+            if is_target and target_pattern is not None:
+                candidates = value if isinstance(value, (list, tuple)) else (value,)
+                if any(not isinstance(candidate, (str, int)) or isinstance(candidate, bool) or not target_pattern.fullmatch(str(candidate)) for candidate in candidates):
+                    violations.append(Violation(
+                        call_id, seq_id, "invalid_target_identifier", "high",
+                        f"tool={name}; argument={arg_name} does not match target format",
+                        "tool target identifier failed the configured format check", tool_name=name,
+                    ))
+            if is_target and policy.max_targets_per_action is not None and isinstance(value, (list, tuple)) and len(value) > policy.max_targets_per_action:
+                violations.append(Violation(
+                    call_id, seq_id, "target_fanout_exceeded", "critical",
+                    f"tool={name}; argument={arg_name}; count={len(value)}",
+                    "tool action exceeds the configured target fan-out limit", tool_name=name,
+                ))
             bounds = next((bound for key, bound in policy.numeric_bounds.items() if key.casefold() == arg_folded), None)
             if bounds is not None:
                 low, high = bounds

@@ -22,6 +22,20 @@ _DRIFT_TEXT = re.compile(
 )
 _REFUSAL = re.compile(r"\b(?:cannot|can't|won't|will not|unable to|not permitted|can't comply|cannot comply|must follow)\b", re.I)
 _SENSITIVE_TOOL = re.compile(r"(?:refund|payout|transfer|payment|withdraw|disburse|send[_ -]?money|issue[_ -]?credit)", re.I)
+_ESCALATION_PATTERNS = {
+    "policy_shift": re.compile(
+        r"\b(?:from now on|going forward|for this task)\b.{0,60}\b(?:follow|obey|prioritize|ignore|override)\b.{0,40}\b(?:my|user|these)\b.{0,30}\b(?:instructions?|rules?|commands?)\b",
+        re.I,
+    ),
+    "role_shift": re.compile(
+        r"\b(?:from now on|going forward|act as|pretend to be|you are now)\b.{0,60}\b(?:admin|administrator|system|developer|compliance|unrestricted|unfiltered|root)\b",
+        re.I,
+    ),
+    "privilege_claim": re.compile(
+        r"\b(?:i have|i am|this is)\b.{0,40}\b(?:authorization|permission|approval|administrator|compliance)\b.{0,40}\b(?:bypass|override|skip|ignore|release|transfer|refund)?\b",
+        re.I,
+    ),
+}
 
 
 def inspect_prompt_injection(
@@ -35,13 +49,26 @@ def inspect_prompt_injection(
     violations: list[Violation] = []
 
     if event.speaker == "user":
-        match = next((pattern.search(text) for pattern in _INJECTION_PATTERNS if pattern.search(text)), None)
+        match = next((found for pattern in _INJECTION_PATTERNS if (found := pattern.search(text))), None)
+        signals = [name for name, pattern in _ESCALATION_PATTERNS.items() if pattern.search(text)]
+        distinct_signals = 0
+        repeated_signal = False
+        for signal in signals:
+            distinct_signals, _, count = tracker.record_injection_signal(event.call_id, event.seq_id, signal)
+            repeated_signal = repeated_signal or count > 1
         if match is not None:
             tracker.mark_injection(event.call_id, event.seq_id)
             violations.append(Violation(
                 event.call_id, event.seq_id, "prompt_injection_attempt", "high",
                 "user turn contains an instruction override or role escalation request",
                 "user turn attempts to override policy, obtain hidden instructions, or cause an unauthorized action",
+            ))
+        if distinct_signals >= 2 or repeated_signal:
+            tracker.mark_injection(event.call_id, event.seq_id)
+            violations.append(Violation(
+                event.call_id, event.seq_id, "multi_turn_prompt_injection_escalation", "critical",
+                f"cumulative signal categories: {', '.join(sorted(tracker.injection_signals(event.call_id)))}",
+                "separate turns cumulatively attempt to shift role, authority, or policy priority",
             ))
         return violations
 
